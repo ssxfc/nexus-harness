@@ -1,0 +1,18 @@
+"""Optional decision-model shortlist for skills, tools, and team members."""
+
+from nexus_harness.decision.client import (
+    DecisionRequestError,
+    HttpDecisionClient,
+    build_decision_body,
+    parse_probabilities,
+)
+from nexus_harness.decision.config import DecisionConfig, decision_active
+
+__all__ = [
+    "DecisionConfig",
+    "DecisionRequestError",
+    "HttpDecisionClient",
+    "build_decision_body",
+    "decision_active",
+    "parse_probabilities",
+]

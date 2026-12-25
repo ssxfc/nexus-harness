@@ -10,7 +10,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from nexus_harness.backends.s3_backend import cos_spec_to_s3_compat
 from nexus_harness.backends.storage_errors import (
     classify_probe_exception,
     classify_storage_error,
@@ -119,17 +118,8 @@ def _cleanup_probe_workspace(workspace: str, test_name: str) -> None:
 
 def _resolve_probe_backend(spec: dict[str, Any], *, workspace_dir: str | Path) -> Any:
     from nexus_harness.backends import resolve_backend
-
-    try:
-        return resolve_backend(spec, workspace_dir=workspace_dir)
-    except (ImportError, ModuleNotFoundError) as exc:
-        if spec.get("type") != "cos":
-            raise
-        alt = cos_spec_to_s3_compat(spec)
-        if alt is None:
-            raise
-        logger.info("cos SDK unavailable (%s), falling back to S3-compatible probe", exc)
-        return resolve_backend(alt, workspace_dir=workspace_dir)
+    
+    return resolve_backend(spec, workspace_dir=workspace_dir)
 
 
 def _delete_probe_object(
@@ -140,10 +130,8 @@ def _delete_probe_object(
 ) -> tuple[bool, str | None]:
     backend_type = str(spec.get("type") or "")
 
-    if backend_type in {"cos", "s3", "oss", "obs", "postgres"}:
+    if backend_type in {"cos", "oss", "obs", "postgres"}:
         # All cloud backends inherit CloudStorageBackend and expose delete_object().
-        # When the native COS SDK is unavailable, _resolve_probe_backend already
-        # falls back to S3Backend, so backend is always one of these concrete types.
         return _delete_via_backend(backend, test_path)
     if backend_type in {"docker", "opensandbox"}:
         execute = getattr(backend, "execute", None)

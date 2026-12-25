@@ -2,7 +2,7 @@
 
 Per design discussion (round 3):
     - Users pass strings (``"local_shell"``, ``"filesystem"``, ``"state"``,
-      ``"store"``, ``"composite"``, ``"s3"``, ``"postgres"``) **or** dicts
+      ``"store"``, ``"composite"````) **or** dicts
       with a ``"type"`` field plus per-type kwargs.
     - The default is ``"local_shell"`` rooted at ``"/"``. This gives the
       agent full host access by default; restrict via ``backend.root_dir``
@@ -24,16 +24,8 @@ Per design discussion (round 3):
       non-host ``root_dir`` + ``bwrap``); otherwise ``HarnessLocalShellBackend``
       conservatively translates credible virtual command / environment paths
       onto ``root_dir`` and executes from the host workspace.
-    - Remote backends (``s3`` / ``postgres`` / ``cos``) ignore ``root_dir``
-      entirely; they have their own addressing scheme (``bucket`` /
-      ``prefix`` / host + table).
     - Pre-constructed backend instances (anything that quacks like
       ``BackendProtocol``) bypass the factory entirely.
-
-COS users use ``type="s3"`` and pass ``endpoint_url="https://cos.<region>.myqcloud.com"``
-plus ``addressing_style="virtual"``; no separate ``COSBackend`` is needed
-because Tencent Cloud COS is fully S3-protocol compatible for the operations
-this backend uses (put/get/list/delete/head/multipart).
 """
 
 from __future__ import annotations
@@ -63,11 +55,6 @@ _BUILTIN_TYPES: frozenset[str] = frozenset(
         "state",
         "store",
         "composite",
-        "s3",
-        "postgres",
-        "cos",  # Tencent Cloud COS (uses official cos-python-sdk-v5)
-        "oss",  # Alibaba Cloud OSS (uses official oss2)
-        "obs",  # Huawei Cloud OBS (uses official esdk-obs-python)
         "docker",  # agent-scoped Docker sandbox ([docker] extra)
         "cubesandbox",  # remote CubeSandbox ([cubesandbox] extra)
         "opensandbox",  # remote OpenSandbox ([opensandbox] extra)
@@ -179,16 +166,6 @@ def resolve_backend(
             system_files_path=system_files_path,
             explicit_virtual_paths=explicit_virtual_paths,
         )
-    if backend_type == "s3":
-        return _build_s3(kwargs)
-    if backend_type == "postgres":
-        return _build_postgres(kwargs)
-    if backend_type == "cos":
-        return _build_cos(kwargs)
-    if backend_type == "oss":
-        return _build_oss(kwargs)
-    if backend_type == "obs":
-        return _build_obs(kwargs)
     if backend_type == "docker":
         return _build_docker(kwargs, workspace_dir=workspace_dir)
     if backend_type == "opensandbox":
@@ -485,94 +462,6 @@ def _looks_like_backend_instance(obj: Any) -> bool:
     return all(hasattr(obj, m) for m in ("read", "write", "ls", "edit", "glob", "grep"))
 
 
-def _build_s3(kwargs: dict[str, Any]) -> BackendProtocol:
-    """S3-compatible backend (AWS S3, MinIO, custom S3-compatible stores).
-
-    Always uses the bundled :class:`~nexus_harness.backends.s3_backend.S3Backend`
-    (boto3). That implementation speaks the deepagents 0.7 ``BackendProtocol``
-    (``WriteResult`` / ``ReadResult`` / ``ls`` / ``glob`` / ``grep``). The
-    third-party ``deepagents-backends`` S3 client stays on the 0.5/0.6 protocol
-    and must not be selected here.
-
-    Community path-style aliases (``s3_force_path_style`` / ``path_style``)
-    are translated by :meth:`S3Config.from_kwargs`. Unknown keys go into
-    ``extra`` instead of raising.
-
-    For Alibaba Cloud OSS use ``type="oss"`` and for Huawei Cloud OBS use
-    ``type="obs"`` — both have dedicated backends that use the official SDKs.
-    """
-    from nexus_harness.backends.s3_backend import S3Backend as _S3Backend
-    from nexus_harness.backends.s3_backend import S3Config as _S3Config
-
-    return _S3Backend(_S3Config.from_kwargs(**kwargs))
-
-
-def _build_postgres(kwargs: dict[str, Any]) -> BackendProtocol:
-    """Postgres workspace backend (bundled, deepagents 0.7).
-
-    Specs may use a libpq ``connection_string`` / ``dsn`` or split fields.
-    Unknown keys are dropped. The table is created on first use (``psycopg``
-    required; install ``nexus-harness[remote-backends]``).
-    """
-    from nexus_harness.backends.postgres import PostgresBackend, PostgresConfig
-
-    return PostgresBackend(PostgresConfig.from_kwargs(**kwargs))
-
-
-def _build_cos(kwargs: dict[str, Any]) -> BackendProtocol:
-    """Tencent Cloud COS backend (uses the official ``cos-python-sdk-v5``).
-
-    Available via the ``nexus-harness[cos]`` extra. We use the
-    official Tencent SDK rather than boto3 to avoid the v4-signature /
-    addressing-style pitfalls that hit S3-compatible client libraries.
-    """
-    try:
-        from nexus_harness.backends.cos_backend import CosBackend, CosConfig
-    except ImportError as exc:
-        raise ImportError(
-            "COS backend requires the optional dependency 'cos-python-sdk-v5'. "
-            "Install with: pip install 'nexus-harness[cos]'.",
-        ) from exc
-
-    config = CosConfig(**kwargs)
-    return CosBackend(config)
-
-
-def _build_oss(kwargs: dict[str, Any]) -> BackendProtocol:
-    """Alibaba Cloud OSS backend (uses the official ``oss2`` SDK).
-
-    Available via the ``nexus-harness[oss]`` extra. Uses oss2
-    directly instead of boto3 to avoid S3 addressing-style compatibility issues.
-    """
-    try:
-        from nexus_harness.backends.oss_backend import OssBackend, OssConfig
-    except ImportError as exc:
-        raise ImportError(
-            "OSS backend requires the optional dependency 'oss2'. Install with: pip install 'nexus-harness[oss]'.",
-        ) from exc
-
-    config = OssConfig(**kwargs)
-    return OssBackend(config)
-
-
-def _build_obs(kwargs: dict[str, Any]) -> BackendProtocol:
-    """Huawei Cloud OBS backend (uses the official ``esdk-obs-python`` SDK).
-
-    Available via the ``nexus-harness[obs]`` extra. Uses the Huawei
-    SDK directly instead of boto3 to avoid S3 addressing-style compatibility issues.
-    """
-    try:
-        from nexus_harness.backends.obs_backend import ObsBackend, ObsConfig
-    except ImportError as exc:
-        raise ImportError(
-            "OBS backend requires the optional dependency 'esdk-obs-python'. "
-            "Install with: pip install 'nexus-harness[obs]'.",
-        ) from exc
-
-    config = ObsConfig(**kwargs)
-    return ObsBackend(config)
-
-
 def _build_docker(
     kwargs: dict[str, Any],
     *,
@@ -648,7 +537,6 @@ __all__ = [
     "MountedCompositeBackend",
     "ProbeResult",
     "anchor_at_backend_root",
-    "cos_spec_to_s3_compat",
     "probe_backend",
     "resolve_backend",
     "spec_supports_execution",
@@ -658,6 +546,5 @@ from nexus_harness.backends.bwrap_shell import BubbledLocalShellBackend
 from nexus_harness.backends.cube_sandbox import CubeSandbox
 from nexus_harness.backends.local_shell import HarnessLocalShellBackend
 from nexus_harness.backends.probe import ProbeResult, probe_backend
-from nexus_harness.backends.s3_backend import cos_spec_to_s3_compat
 from nexus_harness.backends.utils import anchor_at_backend_root
 from nexus_harness.backends.workspace import BackendWorkspace
